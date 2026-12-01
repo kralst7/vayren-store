@@ -95,8 +95,9 @@
   function persistData() {
     const snapshot = makeSnapshot();
     render();
-    if (!cacheSnapshot(snapshot, currentUser?.id)) showToast('Изменения видны на экране, но локальная копия не обновилась.');
-    if (currentUser && supabaseClient) {
+    const cloudReady = Boolean(currentUser && loadedUserId === currentUser.id);
+    if (!cacheSnapshot(snapshot, cloudReady ? currentUser.id : null)) showToast('Изменения видны на экране, но локальная копия не обновилась.');
+    if (cloudReady && supabaseClient) {
       setSyncStatus('syncing', 'Синхронизация…');
       void queueCloudSync(snapshot, currentUser.id);
     }
@@ -289,15 +290,29 @@
   function setSyncStatus(state, label) {
     const status = $('sync-status');
     if (!status) return;
-    status.hidden = !currentUser;
-    status.dataset.state = state;
-    $('sync-label').textContent = label;
+    const cloudMode = Boolean(currentUser);
+    status.hidden = false;
+    status.dataset.state = cloudMode ? state : 'local';
+    $('sync-label').textContent = cloudMode ? label : 'Локальный режим';
+    $('open-auth-button').hidden = cloudMode;
+    $('logout-button').hidden = !cloudMode;
   }
 
   function setAuthError(message = '') {
     const error = $('auth-error');
     error.textContent = message;
     error.hidden = !message;
+  }
+
+  function openAuthModal() {
+    $('auth-overlay').hidden = false;
+    setAuthError(supabaseClient ? '' : 'Облачный вход недоступен: не загрузился клиент Supabase. Локальный режим продолжает работать.');
+    if (supabaseClient) window.setTimeout(() => $('auth-email').focus(), 0);
+  }
+
+  function closeAuthModal() {
+    $('auth-overlay').hidden = true;
+    setAuthError('');
   }
 
   function authErrorMessage(error) {
@@ -326,16 +341,15 @@
     loadingUserId = '';
     pendingCloudSyncs = 0;
     hasUnsyncedChanges = false;
-    products = [];
-    shipments = [];
+    products = readArray(STORAGE.products);
+    shipments = readArray(STORAGE.shipments);
     lastCloudSnapshot = { products: [], shipments: [] };
     migrationCandidate = null;
-    $('auth-overlay').hidden = false;
+    $('auth-overlay').hidden = true;
     $('migration-modal').hidden = true;
-    $('sync-status').hidden = true;
-    $('logout-button').hidden = true;
     $('auth-form').reset();
     setAuthError('');
+    setSyncStatus('local', 'Локальный режим');
     render();
   }
 
@@ -372,10 +386,10 @@
       hasUnsyncedChanges = false;
     }
     currentUser = session.user;
-    $('logout-button').hidden = false;
-    $('sync-status').hidden = false;
+    $('auth-overlay').hidden = true;
+    setAuthError('');
+    setSyncStatus('syncing', 'Загрузка облака…');
     if (loadedUserId === userId) {
-      $('auth-overlay').hidden = true;
       setSyncStatus('connected', 'Облако подключено');
       return;
     }
@@ -384,7 +398,6 @@
     loadingUserId = userId;
     setSyncStatus('syncing', 'Загрузка облака…');
     setAuthError('');
-    const localSnapshot = { products: readArray(STORAGE.products), shipments: readArray(STORAGE.shipments) };
     const pendingSnapshot = readPendingSnapshot(userId);
     try {
       const [productResult, shipmentResult] = await Promise.all([
@@ -395,6 +408,7 @@
       if (shipmentResult.error) throw shipmentResult.error;
       if (!currentUser || currentUser.id !== userId) return;
 
+      const localSnapshot = { products: readArray(STORAGE.products), shipments: readArray(STORAGE.shipments) };
       products = (productResult.data || []).map(productFromCloudRow);
       const productById = new Map(products.map(product => [product.id, product]));
       shipments = (shipmentResult.data || []).map(row => shipmentFromCloudRow(row, productById));
@@ -415,7 +429,7 @@
     } catch (error) {
       if (currentUser?.id === userId) {
         setSyncStatus('error', 'Нет соединения');
-        setAuthError(authErrorMessage(error));
+        showToast('Не удалось загрузить облачные данные. Пока отображаются записи этого браузера.');
       }
     } finally {
       if (loadingUserId === userId) loadingUserId = '';
@@ -424,7 +438,7 @@
 
   async function initializeAuth() {
     if (!supabaseClient) {
-      setAuthError('Не загрузился клиент Supabase. Обнови страницу и проверь подключение к интернету.');
+      setSyncStatus('local', 'Локальный режим');
       return;
     }
     supabaseClient.auth.onAuthStateChange((event, session) => {
@@ -436,12 +450,12 @@
     try {
       const { data, error } = await supabaseClient.auth.getSession();
       if (error) {
-        setAuthError(authErrorMessage(error));
+        resetForSignedOut();
         return;
       }
       await activateSession(data.session);
     } catch (error) {
-      setAuthError(authErrorMessage(error));
+      resetForSignedOut();
     }
   }
 
@@ -555,12 +569,6 @@
       const saved = await queueCloudSync(snapshot, userId);
       $('migration-modal').hidden = true;
       migrationCandidate = null;
-      if (saved) {
-        try {
-          localStorage.removeItem(STORAGE.products);
-          localStorage.removeItem(STORAGE.shipments);
-        } catch { /* The account-scoped cloud cache remains available. */ }
-      }
       showToast(saved ? 'Локальные данные перенесены в облако.' : 'Данные остались в браузере: облако пока недоступно.');
     } catch (error) {
       showToast('Не удалось подготовить данные к переносу. Проверь фото и попробуй ещё раз.');
@@ -1460,6 +1468,11 @@
   document.querySelectorAll('[data-go]').forEach(button => button.addEventListener('click', () => setView(button.dataset.go)));
   document.querySelectorAll('[data-action="new-shipment"]').forEach(button => button.addEventListener('click', () => openShipmentModal()));
   $('theme-toggle').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+  $('open-auth-button').addEventListener('click', openAuthModal);
+  document.querySelectorAll('[data-auth-close]').forEach(button => button.addEventListener('click', closeAuthModal));
+  $('auth-overlay').addEventListener('click', event => {
+    if (event.target === $('auth-overlay')) closeAuthModal();
+  });
   $('add-product-button').addEventListener('click', () => openProductModal());
   $('add-shipment-button').addEventListener('click', () => openShipmentModal());
   $('inventory-search').addEventListener('input', renderProducts);
@@ -1480,6 +1493,10 @@
   $('migrate-data-button').addEventListener('click', migrateLocalData);
   window.addEventListener('online', () => {
     if (!currentUser) return;
+    if (loadedUserId !== currentUser.id) {
+      void activateSession({ user: currentUser });
+      return;
+    }
     setSyncStatus('syncing', 'Повторная синхронизация…');
     void queueCloudSync(makeSnapshot(), currentUser.id);
   });
@@ -1507,6 +1524,7 @@
     if (event.target === backdrop) closeModal(backdrop.id);
   }));
   document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !$('auth-overlay').hidden) closeAuthModal();
     if (event.key === 'Escape') document.querySelectorAll('.modal-backdrop:not([hidden]):not(.migration-backdrop)').forEach(modal => closeModal(modal.id));
   });
 

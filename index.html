@@ -50,7 +50,8 @@
       <button class="nav-link" type="button" data-view="shipments">Отправки</button>
     </nav>
     <div class="topbar-actions">
-      <span class="sync-status" id="sync-status" data-state="waiting" hidden><span class="sync-dot" aria-hidden="true"></span><span id="sync-label">Подключение…</span></span>
+      <span class="sync-status" id="sync-status" data-state="local"><span class="sync-dot" aria-hidden="true"></span><span id="sync-label">Локальный режим</span></span>
+      <button class="button button-secondary cloud-login-button" id="open-auth-button" type="button">Войти / Облако</button>
       <button class="button button-secondary logout-button" id="logout-button" type="button" hidden>Выйти</button>
       <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Переключить тему">
         <span id="theme-icon" aria-hidden="true">☾</span><span id="theme-label">Тёмная тема</span>
@@ -80,7 +81,7 @@
       </div>
 
       <section class="glass data-card" aria-labelledby="data-title">
-        <div><p class="eyebrow">ЛОКАЛЬНЫЕ ДАННЫЕ</p><h2 id="data-title">Резервная копия</h2><p class="data-note">Данные хранятся в этом браузере. Файл копии может содержать имена покупателей и заметки — для GitHub используй только приватный репозиторий.</p></div>
+        <div><p class="eyebrow">ДАННЫЕ И РЕЗЕРВНАЯ КОПИЯ</p><h2 id="data-title">Резервная копия</h2><p class="data-note">Без входа данные хранятся в этом браузере; после входа синхронизируются с облаком. Файл копии может содержать имена покупателей и заметки — не публикуй его на GitHub.</p></div>
         <div class="data-actions"><button class="button button-secondary" id="export-json" type="button">↓ Скачать JSON</button><button class="button button-secondary" id="export-csv" type="button">↓ Экспорт CSV</button><button class="button button-primary" id="import-data-button" type="button">↑ Импорт файла</button><button class="button button-secondary" id="load-demo-data" type="button">Загрузить демо-данные</button><input id="import-data-file" type="file" accept=".json,.csv,application/json,text/csv" hidden></div>
       </section>
     </section>
@@ -98,7 +99,7 @@
       <div class="result-line"><span id="shipment-count">0 отправок</span><span>Срок отправки подсвечивается за день и в день сдачи.</span></div>
       <div class="shipment-list" id="shipment-list"></div>
     </section>
-    <footer class="page-footer">Данные остаются в этом браузере. Приложение не подключается к Авито и не отправляет записи на сервер.</footer>
+    <footer class="page-footer">В локальном режиме данные хранятся в этом браузере; при входе включается синхронизация с облаком. Vayren не подключается к Авито.</footer>
   </main>
 
   <div class="modal-backdrop" id="product-modal" hidden>
@@ -136,12 +137,12 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <div class="auth-backdrop" id="auth-overlay">
+  <div class="auth-backdrop" id="auth-overlay" hidden>
     <section class="auth-panel glass" role="dialog" aria-modal="true" aria-labelledby="auth-title">
-      <span class="auth-mark" aria-hidden="true">V</span>
+      <div class="auth-topline"><span class="auth-mark" aria-hidden="true">V</span><button class="icon-button auth-close-button" type="button" data-auth-close aria-label="Закрыть окно входа">×</button></div>
       <p class="eyebrow">VAYREN / ОБЛАЧНЫЙ СКЛАД</p>
       <h1 id="auth-title">Войди в аккаунт</h1>
-      <p class="auth-subtitle">Товары и отправки будут сохраняться в облачном аккаунте.</p>
+      <p class="auth-subtitle">Войди, чтобы синхронизировать товары и отправки с облаком. Без входа приложение продолжит работать в локальном режиме.</p>
       <form id="auth-form">
         <label for="auth-email">Email</label>
         <input id="auth-email" type="email" autocomplete="email" placeholder="name@example.com" required>
@@ -153,6 +154,7 @@
           <button class="button button-secondary" id="register-button" type="button">Зарегистрироваться</button>
         </div>
       </form>
+      <button class="button button-secondary auth-continue" type="button" data-auth-close>Продолжить без входа</button>
       <p class="auth-footnote">Для доступа к облачным данным потребуется подтверждённый аккаунт.</p>
     </section>
   </div>
