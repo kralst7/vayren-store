@@ -280,7 +280,7 @@
     $('theme-icon').textContent = selected === 'dark' ? '☼' : '☾';
     $('theme-label').textContent = selected === 'dark' ? 'Светлая тема' : 'Тёмная тема';
     $('theme-toggle').setAttribute('aria-label', `Включить ${selected === 'dark' ? 'светлую' : 'тёмную'} тему`);
-    document.querySelector('meta[name="theme-color"]').content = selected === 'dark' ? '#101012' : '#f1f1f3';
+    document.querySelector('meta[name="theme-color"]').content = selected === 'dark' ? '#0b0b0c' : '#f5f5f7';
     if (save) {
       try { localStorage.setItem(STORAGE.theme, selected); } catch { /* Theme still works for this page view. */ }
     }
@@ -442,6 +442,16 @@
       await activateSession(data.session);
     } catch (error) {
       setAuthError(authErrorMessage(error));
+    }
+  }
+
+  async function registerServiceWorker() {
+    if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+
+    try {
+      await navigator.serviceWorker.register('./sw.js', { scope: './' });
+    } catch (error) {
+      console.warn('Не удалось зарегистрировать Service Worker Vayren:', error);
     }
   }
 
@@ -1508,4 +1518,5 @@
   setTheme(savedTheme, false);
   render();
   void initializeAuth();
+  void registerServiceWorker();
 })();

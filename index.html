@@ -3,9 +3,38 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101012">
+  <meta name="theme-color" content="#0b0b0c">
   <meta name="description" content="Локальный учёт товаров и отправок для продавцов на Авито.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Vayren">
   <title>Склад и отправки — Vayren</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon.svg">
+  <script>
+    (() => {
+      const appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
+      if (!appleIcon) return;
+
+      const source = new Image();
+      source.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 180;
+        canvas.height = 180;
+        const context = canvas.getContext('2d');
+        if (!context) return;
+
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+        try {
+          appleIcon.href = canvas.toDataURL('image/png');
+        } catch {
+          // Keep the SVG link if the browser cannot export the canvas.
+        }
+      };
+      source.src = new URL('./icon.svg', document.baseURI).href;
+    })();
+  </script>
   <link rel="stylesheet" href="styles.css">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="app.js" defer></script>
