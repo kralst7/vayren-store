@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101012">
+  <meta name="description" content="Локальный учёт товаров и отправок для продавцов на Авито.">
+  <title>Склад и отправки — Vayren</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar glass">
+    <div class="brand">
+      <span class="brand-mark">V</span><span>Vayren <span class="brand-light">/ склад</span></span>
+    </div>
+    <nav class="main-nav" aria-label="Основные разделы">
+      <button class="nav-link is-active" type="button" data-view="dashboard">Обзор</button>
+      <button class="nav-link" type="button" data-view="inventory">Склад</button>
+      <button class="nav-link" type="button" data-view="shipments">Отправки</button>
+    </nav>
+    <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Переключить тему">
+      <span id="theme-icon" aria-hidden="true">☾</span><span id="theme-label">Тёмная тема</span>
+    </button>
+  </header>
+
+  <main class="page-shell">
+    <section class="page-view" id="dashboard-view" aria-labelledby="dashboard-title">
+      <div class="page-heading">
+        <div><p class="eyebrow">ПАНЕЛЬ ПРОДАВЦА</p><h1 id="dashboard-title">Обзор</h1><p class="subtitle">Остатки и отправки в одном месте.</p></div>
+        <div class="heading-actions"><button class="button button-secondary" type="button" data-go="inventory">Открыть склад</button><button class="button button-primary" type="button" data-action="new-shipment">＋ Создать отправку</button></div>
+      </div>
+
+      <div class="stats-grid" aria-live="polite">
+        <article class="stat-card glass"><span class="stat-label">Единиц на складе</span><strong id="stat-stock">0</strong><span class="stat-foot">Доступны к продаже</span></article>
+        <article class="stat-card glass"><span class="stat-label">Активные отправки</span><strong id="stat-active">0</strong><span class="stat-foot">Собрать или в пути</span></article>
+        <article class="stat-card glass"><span class="stat-label">Зарезервировано</span><strong id="stat-reserved">0</strong><span class="stat-foot">Ожидают упаковки</span></article>
+        <article class="stat-card glass"><span class="stat-label">Мало осталось</span><strong id="stat-low">0</strong><span class="stat-foot">Позиции с остатком 1–2</span></article>
+      </div>
+
+      <div class="dashboard-grid">
+        <section class="glass content-card" aria-labelledby="urgent-title"><div class="section-heading"><div><p class="eyebrow">СРОКИ</p><h2 id="urgent-title">Пора отправлять</h2></div><button class="text-button" type="button" data-go="shipments">Все отправки&nbsp; →</button></div><div class="compact-list" id="dashboard-urgent"></div></section>
+        <section class="glass content-card" aria-labelledby="low-title"><div class="section-heading"><div><p class="eyebrow">КОНТРОЛЬ ОСТАТКОВ</p><h2 id="low-title">Нужно пополнить</h2></div><button class="text-button" type="button" data-go="inventory">Склад&nbsp; →</button></div><div class="compact-list" id="dashboard-low-stock"></div></section>
+      </div>
+
+      <section class="glass data-card" aria-labelledby="data-title">
+        <div><p class="eyebrow">ЛОКАЛЬНЫЕ ДАННЫЕ</p><h2 id="data-title">Резервная копия</h2><p class="data-note">Данные хранятся в этом браузере. Файл копии может содержать имена покупателей и заметки — для GitHub используй только приватный репозиторий.</p></div>
+        <div class="data-actions"><button class="button button-secondary" id="export-json" type="button">↓ Скачать JSON</button><button class="button button-secondary" id="export-csv" type="button">↓ Экспорт CSV</button><button class="button button-primary" id="import-data-button" type="button">↑ Импорт файла</button><input id="import-data-file" type="file" accept=".json,.csv,application/json,text/csv" hidden></div>
+      </section>
+    </section>
+
+    <section class="page-view" id="inventory-view" aria-labelledby="inventory-title" hidden>
+      <div class="page-heading"><div><p class="eyebrow">КАТАЛОГ ТОВАРОВ</p><h1 id="inventory-title">Склад</h1><p class="subtitle">Управляй карточками и быстро меняй остатки.</p></div><button class="button button-primary" id="add-product-button" type="button">＋ Добавить товар</button></div>
+      <div class="toolbar glass"><label class="search-box"><span aria-hidden="true">⌕</span><input id="inventory-search" type="search" placeholder="Поиск по названию или артикулу" aria-label="Поиск по складу"></label><label class="filter-box"><span>Наличие</span><select id="inventory-filter" aria-label="Фильтр по наличию"><option value="all">Все товары</option><option value="in-stock">В наличии</option><option value="low">Мало осталось</option><option value="out">Нет в наличии</option></select></label></div>
+      <div class="result-line"><span id="inventory-count">0 товаров</span><span>Мало осталось: 1–2 шт.</span></div>
+      <div class="product-grid" id="product-list"></div>
+    </section>
+
+    <section class="page-view" id="shipments-view" aria-labelledby="shipments-title" hidden>
+      <div class="page-heading"><div><p class="eyebrow">АВИТО ДОСТАВКА</p><h1 id="shipments-title">Отправки</h1><p class="subtitle">От резерва до вручения или возврата.</p></div><button class="button button-primary" id="add-shipment-button" type="button">＋ Создать отправку</button></div>
+      <div class="toolbar glass"><label class="search-box"><span aria-hidden="true">⌕</span><input id="shipment-search" type="search" placeholder="Товар, покупатель или трек-номер" aria-label="Поиск по отправкам"></label><label class="filter-box"><span>Статус</span><select id="shipment-filter" aria-label="Фильтр по статусу"><option value="all">Все статусы</option><option value="packing">Нужно упаковать</option><option value="shipped">Отправлено</option><option value="delivered">Доставлено</option><option value="returned">Возврат</option></select></label></div>
+      <div class="result-line"><span id="shipment-count">0 отправок</span><span>Срок отправки подсвечивается за день и в день сдачи.</span></div>
+      <div class="shipment-list" id="shipment-list"></div>
+    </section>
+    <footer class="page-footer">Данные остаются в этом браузере. Приложение не подключается к Авито и не отправляет записи на сервер.</footer>
+  </main>
+
+  <div class="modal-backdrop" id="product-modal" hidden>
+    <section class="modal glass" role="dialog" aria-modal="true" aria-labelledby="product-modal-title">
+      <div class="modal-heading"><div><p class="eyebrow">КАРТОЧКА ТОВАРА</p><h2 id="product-modal-title">Новый товар</h2></div><button class="icon-button" type="button" data-close="product-modal" aria-label="Закрыть окно">×</button></div>
+      <form id="product-form">
+        <input id="product-id" type="hidden">
+        <label for="product-title">Название</label><input id="product-title" maxlength="100" placeholder="Например, куртка Moncler" required>
+        <div class="form-row"><div><label for="product-sku">Артикул / SKU</label><input id="product-sku" maxlength="60" placeholder="MON-S-01" required></div><div><label for="product-quantity">Количество на складе</label><input id="product-quantity" type="number" min="0" step="1" value="1" required></div></div>
+        <div class="form-row"><div><label for="product-purchase">Закупочная цена, ₽</label><input id="product-purchase" type="number" min="0" step="1" value="0" required></div><div><label for="product-selling">Цена продажи, ₽</label><input id="product-selling" type="number" min="0" step="1" value="0" required></div></div>
+        <label for="product-listing">Ссылка на объявление Авито</label><input id="product-listing" type="url" placeholder="https://www.avito.ru/...">
+        <label for="product-photo-url">Ссылка на фото (необязательно)</label><input id="product-photo-url" type="url" placeholder="https://...">
+        <label for="product-photo-file">Или загрузи фото</label><input id="product-photo-file" type="file" accept="image/*"><img class="photo-preview" id="product-photo-preview" alt="Предпросмотр товара" hidden>
+        <p class="form-hint">Загруженное фото хранится только в этом браузере. Ссылка на фото и фото из файла — независимые варианты.</p>
+        <div class="modal-actions"><button class="button button-secondary" type="button" data-close="product-modal">Отмена</button><button class="button button-primary" type="submit">Сохранить товар</button></div>
+      </form>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="shipment-modal" hidden>
+    <section class="modal glass" role="dialog" aria-modal="true" aria-labelledby="shipment-modal-title">
+      <div class="modal-heading"><div><p class="eyebrow">НОВАЯ ОТПРАВКА</p><h2 id="shipment-modal-title">Зарезервировать товар</h2></div><button class="icon-button" type="button" data-close="shipment-modal" aria-label="Закрыть окно">×</button></div>
+      <form id="shipment-form">
+        <input id="shipment-id" type="hidden">
+        <label for="shipment-product">Товар на складе</label><select id="shipment-product" required></select>
+        <label for="shipment-service">Служба доставки</label><select id="shipment-service" required><option value="Авито × EXMAIL">Авито × EXMAIL</option><option value="Почта России">Почта России</option><option value="Boxberry">Boxberry</option><option value="СДЭК">СДЭК</option><option value="Другое">Другое</option></select>
+        <div class="form-row"><div><label for="shipment-tracking">Трек-номер</label><input id="shipment-tracking" maxlength="80" placeholder="Можно добавить позже"></div><div><label for="shipment-deadline">Срок отправки</label><input id="shipment-deadline" type="date"></div></div>
+        <label for="shipment-buyer">Имя покупателя (необязательно)</label><input id="shipment-buyer" maxlength="80" placeholder="Имя или ник на Авито">
+        <label for="shipment-note">Заметка</label><textarea id="shipment-note" rows="3" maxlength="300" placeholder="Размер, упаковка или другая полезная заметка"></textarea>
+        <p class="form-hint" id="shipment-form-hint">При создании отправки одна единица спишется со склада и будет зарезервирована до отправки.</p>
+        <div class="modal-actions"><button class="button button-secondary" type="button" data-close="shipment-modal">Отмена</button><button class="button button-primary" type="submit">Создать отправку</button></div>
+      </form>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
