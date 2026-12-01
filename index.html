@@ -36,6 +36,8 @@
         <article class="stat-card glass"><span class="stat-label">Активные отправки</span><strong id="stat-active">0</strong><span class="stat-foot">Собрать или в пути</span></article>
         <article class="stat-card glass"><span class="stat-label">Зарезервировано</span><strong id="stat-reserved">0</strong><span class="stat-foot">Ожидают упаковки</span></article>
         <article class="stat-card glass"><span class="stat-label">Мало осталось</span><strong id="stat-low">0</strong><span class="stat-foot">Позиции с остатком 1–2</span></article>
+        <article class="stat-card stat-card-financial glass"><span class="stat-label">Заморожено в товаре</span><strong id="stat-capital">0 ₽</strong><span class="stat-foot">Закупочная стоимость склада и резерва</span></article>
+        <article class="stat-card stat-card-financial glass"><span class="stat-label">Ожидается к выплате</span><strong id="stat-payout">0 ₽</strong><span class="stat-foot">Продажи по активным отправкам</span></article>
       </div>
 
       <div class="dashboard-grid">
@@ -45,7 +47,7 @@
 
       <section class="glass data-card" aria-labelledby="data-title">
         <div><p class="eyebrow">ЛОКАЛЬНЫЕ ДАННЫЕ</p><h2 id="data-title">Резервная копия</h2><p class="data-note">Данные хранятся в этом браузере. Файл копии может содержать имена покупателей и заметки — для GitHub используй только приватный репозиторий.</p></div>
-        <div class="data-actions"><button class="button button-secondary" id="export-json" type="button">↓ Скачать JSON</button><button class="button button-secondary" id="export-csv" type="button">↓ Экспорт CSV</button><button class="button button-primary" id="import-data-button" type="button">↑ Импорт файла</button><input id="import-data-file" type="file" accept=".json,.csv,application/json,text/csv" hidden></div>
+        <div class="data-actions"><button class="button button-secondary" id="export-json" type="button">↓ Скачать JSON</button><button class="button button-secondary" id="export-csv" type="button">↓ Экспорт CSV</button><button class="button button-primary" id="import-data-button" type="button">↑ Импорт файла</button><button class="button button-secondary" id="load-demo-data" type="button">Загрузить демо-данные</button><input id="import-data-file" type="file" accept=".json,.csv,application/json,text/csv" hidden></div>
       </section>
     </section>
 

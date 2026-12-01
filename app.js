@@ -118,11 +118,17 @@
     const activeShipments = shipments.filter(shipment => ['packing', 'shipped'].includes(shipment.status)).length;
     const reserved = shipments.filter(shipment => shipment.status === 'packing').length;
     const lowStock = products.filter(product => Number(product.quantity) > 0 && Number(product.quantity) <= LOW_STOCK_LIMIT);
+    const frozenCapital = products.reduce((sum, product) => sum + (Number(product.purchasePrice) || 0) * (Number(product.quantity) || 0), 0)
+      + shipments.filter(shipment => shipment.status === 'packing').reduce((sum, shipment) => sum + (Number(shipment.purchasePrice) || 0), 0);
+    const expectedPayout = shipments.filter(shipment => ['packing', 'shipped'].includes(shipment.status))
+      .reduce((sum, shipment) => sum + (Number(shipment.sellingPrice) || 0), 0);
 
     $('stat-stock').textContent = stockUnits;
     $('stat-active').textContent = activeShipments;
     $('stat-reserved').textContent = reserved;
     $('stat-low').textContent = lowStock.length;
+    $('stat-capital').textContent = money(frozenCapital);
+    $('stat-payout').textContent = money(expectedPayout);
     renderDashboardUrgent();
     renderDashboardLowStock(lowStock);
   }
@@ -367,7 +373,7 @@
     const info = document.createElement('div');
     info.className = 'shipment-info';
     addInfoChip(info, shipment.service);
-    if (shipment.trackingNumber) addInfoChip(info, `Трек: ${shipment.trackingNumber}`);
+    if (shipment.trackingNumber) info.append(makeTrackingCopyButton(shipment.trackingNumber));
     if (shipment.buyerName) addInfoChip(info, `Покупатель: ${shipment.buyerName}`);
     const due = deadlineLabel(shipment.deadline, shipment.status);
     if (shipment.deadline) addInfoChip(info, `Срок: ${formatDate(shipment.deadline)}`);
@@ -387,11 +393,19 @@
     const actions = document.createElement('div');
     actions.className = 'shipment-actions';
     actions.append(createButton('Изменить детали', 'button button-secondary', () => openShipmentModal('', shipment.id)));
+    if (!shipment.trackingNumber) {
+      const addTrackingButton = createButton('Добавить трек', 'button button-secondary', () => {
+        const editor = makeInlineTrackingEditor(shipment.id, addTrackingButton);
+        actions.replaceChild(editor, addTrackingButton);
+        editor.querySelector('input').focus();
+      });
+      actions.append(addTrackingButton);
+    }
     if (shipment.status === 'packing') {
-      actions.append(createButton('Отправлено', 'button button-primary', () => updateShipmentStatus(shipment.id, 'shipped')));
+      actions.append(createButton('Отправлено →', 'button button-primary', () => updateShipmentStatus(shipment.id, 'shipped')));
       actions.append(createButton('Возврат', 'button button-secondary', () => updateShipmentStatus(shipment.id, 'returned')));
     } else if (shipment.status === 'shipped') {
-      actions.append(createButton('Доставлено', 'button button-primary', () => updateShipmentStatus(shipment.id, 'delivered')));
+      actions.append(createButton('Доставлено ✓', 'button button-primary', () => updateShipmentStatus(shipment.id, 'delivered')));
       actions.append(createButton('Возврат', 'button button-secondary', () => updateShipmentStatus(shipment.id, 'returned')));
     }
     card.append(actions);
@@ -403,6 +417,79 @@
     chip.className = `info-chip${className ? ` ${className}` : ''}`;
     chip.textContent = text;
     parent.append(chip);
+  }
+
+  function makeTrackingCopyButton(trackingNumber) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'info-chip tracking-copy';
+    button.setAttribute('aria-label', `Скопировать трек-номер ${trackingNumber}`);
+    const label = document.createElement('span');
+    label.textContent = `Трек: ${trackingNumber}`;
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('fill', 'none');
+    icon.setAttribute('stroke', 'currentColor');
+    icon.setAttribute('stroke-width', '1.8');
+    icon.setAttribute('stroke-linecap', 'round');
+    icon.setAttribute('stroke-linejoin', 'round');
+    icon.setAttribute('aria-hidden', 'true');
+    const back = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    back.setAttribute('x', '8'); back.setAttribute('y', '8'); back.setAttribute('width', '12'); back.setAttribute('height', '12'); back.setAttribute('rx', '2');
+    const front = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    front.setAttribute('d', 'M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3');
+    icon.append(back, front);
+    button.append(label, icon);
+    button.addEventListener('click', () => copyTrackingNumber(trackingNumber));
+    return button;
+  }
+
+  function makeInlineTrackingEditor(shipmentId, addTrackingButton) {
+    const form = document.createElement('form');
+    form.className = 'inline-tracking-editor';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 80;
+    input.required = true;
+    input.autocomplete = 'off';
+    input.placeholder = 'Трек-номер';
+    input.setAttribute('aria-label', 'Трек-номер отправки');
+    const saveButton = createButton('Сохранить', 'button button-primary', () => form.requestSubmit());
+    const cancelButton = createButton('Отмена', 'button button-secondary', () => form.replaceWith(addTrackingButton));
+    form.append(input, saveButton, cancelButton);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const trackingNumber = input.value.trim();
+      const shipment = shipments.find(item => item.id === shipmentId);
+      if (!shipment || !trackingNumber) return;
+      shipment.trackingNumber = trackingNumber;
+      if (persistData()) showToast('Трек-номер сохранён.');
+    });
+    return form;
+  }
+
+  async function copyTrackingNumber(trackingNumber) {
+    const fallbackCopy = () => {
+      const field = document.createElement('textarea');
+      field.value = trackingNumber;
+      field.setAttribute('readonly', '');
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.append(field);
+      field.select();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch { /* Clipboard fallback is unavailable. */ }
+      field.remove();
+      return copied;
+    };
+
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(trackingNumber);
+      else if (!fallbackCopy()) throw new Error('Clipboard unavailable');
+      showToast('Трек-номер скопирован');
+    } catch {
+      showToast(fallbackCopy() ? 'Трек-номер скопирован' : 'Не удалось скопировать трек-номер.');
+    }
   }
 
   function localDateKey(date = new Date()) {
@@ -454,13 +541,18 @@
   async function compressImage(file) {
     if (!file || !file.type.startsWith('image/')) return '';
     const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, 640 / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, 450 / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
-    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const context = canvas.getContext('2d');
+    if (!context) {
+      bitmap.close();
+      throw new Error('Canvas is unavailable');
+    }
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close();
-    return canvas.toDataURL('image/jpeg', .72);
+    return canvas.toDataURL('image/jpeg', .7);
   }
 
   function showProductPhotoPreview(source) {
@@ -855,6 +947,47 @@
     }
   }
 
+  function loadDemoData() {
+    if ((products.length || shipments.length)
+      && !confirm('Демо-данные заменят все товары и отправки в текущей базе. Продолжить?')) return;
+
+    const now = Date.now();
+    const deadlineIn = days => {
+      const date = new Date();
+      date.setHours(12, 0, 0, 0);
+      date.setDate(date.getDate() + days);
+      return localDateKey(date);
+    };
+    const ids = { jacket: uid(), sneakers: uid(), backpack: uid(), sweatshirt: uid() };
+    products = [
+      { id: ids.jacket, title: 'Куртка Columbia Powder Lite', sku: 'COL-PL-M', purchasePrice: 4200, sellingPrice: 6900, quantity: 18, listingUrl: '', photo: '', createdAt: now - 86400000 * 12 },
+      { id: ids.sneakers, title: 'Кроссовки Nike Air Force 1', sku: 'NK-AF1-42', purchasePrice: 5500, sellingPrice: 7900, quantity: 2, listingUrl: '', photo: '', createdAt: now - 86400000 * 8 },
+      { id: ids.backpack, title: 'Рюкзак Herschel Classic', sku: 'HSC-CL-01', purchasePrice: 2300, sellingPrice: 3600, quantity: 1, listingUrl: '', photo: '', createdAt: now - 86400000 * 5 },
+      { id: ids.sweatshirt, title: 'Свитшот Nike Club Fleece', sku: 'NK-CF-L', purchasePrice: 1800, sellingPrice: 3000, quantity: 0, listingUrl: '', photo: '', createdAt: now - 86400000 * 3 }
+    ];
+    shipments = [
+      {
+        id: uid(), productId: ids.jacket, productTitle: 'Куртка Columbia Powder Lite', sku: 'COL-PL-M',
+        purchasePrice: 4200, sellingPrice: 6900, service: 'СДЭК', trackingNumber: '', buyerName: 'Покупатель Авито',
+        note: 'Проверить комплектность перед упаковкой.', deadline: deadlineIn(0), status: 'packing',
+        createdAt: now - 3600000, shippedAt: null, deliveredAt: null, returnedAt: null
+      },
+      {
+        id: uid(), productId: ids.sneakers, productTitle: 'Кроссовки Nike Air Force 1', sku: 'NK-AF1-42',
+        purchasePrice: 5500, sellingPrice: 7900, service: 'Почта России', trackingNumber: '8000 1234 5678', buyerName: 'Покупатель Авито',
+        note: '', deadline: deadlineIn(1), status: 'shipped', createdAt: now - 86400000,
+        shippedAt: now - 7200000, deliveredAt: null, returnedAt: null
+      },
+      {
+        id: uid(), productId: ids.sweatshirt, productTitle: 'Свитшот Nike Club Fleece', sku: 'NK-CF-L',
+        purchasePrice: 1800, sellingPrice: 3000, service: 'Boxberry', trackingNumber: 'BX-2026-00418', buyerName: 'Покупатель Авито',
+        note: '', deadline: deadlineIn(-1), status: 'delivered', createdAt: now - 86400000 * 4,
+        shippedAt: now - 86400000 * 3, deliveredAt: now - 86400000, returnedAt: null
+      }
+    ];
+    if (persistData()) showToast('Демо-данные загружены: 4 товара и 3 отправки.');
+  }
+
   // Navigation and page controls.
   document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => setView(button.dataset.view)));
   document.querySelectorAll('[data-go]').forEach(button => button.addEventListener('click', () => setView(button.dataset.go)));
@@ -872,6 +1005,7 @@
   $('export-csv').addEventListener('click', exportCsv);
   $('import-data-button').addEventListener('click', () => $('import-data-file').click());
   $('import-data-file').addEventListener('change', importData);
+  $('load-demo-data').addEventListener('click', loadDemoData);
 
   $('product-photo-file').addEventListener('change', async () => {
     try {
