@@ -7,6 +7,11 @@
     shipments: 'vayren-stock-shipments-v1',
     theme: 'vayren-stock-theme-v1'
   };
+  const SUPABASE_URL = 'https://cdumvdbrfndgixfgelov.supabase.co';
+  const SUPABASE_ANON_KEY = 'sb_publishable_io0J_oHkBicM3LW7KD1FvQ_aB6giW1o';
+  const supabaseClient = window.supabase?.createClient
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+    : null;
   const LOW_STOCK_LIMIT = 2;
   const STATUSES = {
     packing: 'Нужно упаковать',
@@ -28,6 +33,14 @@
   let shipments = readArray(STORAGE.shipments);
   let productPhoto = '';
   let toastTimer = 0;
+  let currentUser = null;
+  let loadedUserId = '';
+  let loadingUserId = '';
+  let pendingCloudSyncs = 0;
+  let hasUnsyncedChanges = false;
+  let cloudWriteQueue = Promise.resolve();
+  let lastCloudSnapshot = { products: [], shipments: [] };
+  let migrationCandidate = null;
 
   function readArray(key) {
     try {
@@ -38,27 +51,193 @@
     }
   }
 
-  function persistData() {
-    let oldProducts = null;
-    let oldShipments = null;
+  function makeSnapshot(nextProducts = products, nextShipments = shipments) {
+    return {
+      products: JSON.parse(JSON.stringify(nextProducts)),
+      shipments: JSON.parse(JSON.stringify(nextShipments))
+    };
+  }
+
+  function cacheSnapshot(snapshot, userId = currentUser?.id) {
+    const productsKey = userId ? `${STORAGE.products}-${userId}` : STORAGE.products;
+    const shipmentsKey = userId ? `${STORAGE.shipments}-${userId}` : STORAGE.shipments;
     try {
-      oldProducts = localStorage.getItem(STORAGE.products);
-      oldShipments = localStorage.getItem(STORAGE.shipments);
-      localStorage.setItem(STORAGE.products, JSON.stringify(products));
-      localStorage.setItem(STORAGE.shipments, JSON.stringify(shipments));
+      localStorage.setItem(productsKey, JSON.stringify(snapshot.products));
+      localStorage.setItem(shipmentsKey, JSON.stringify(snapshot.shipments));
+      return true;
     } catch {
-      try {
-        oldProducts === null ? localStorage.removeItem(STORAGE.products) : localStorage.setItem(STORAGE.products, oldProducts);
-        oldShipments === null ? localStorage.removeItem(STORAGE.shipments) : localStorage.setItem(STORAGE.shipments, oldShipments);
-      } catch { /* The browser may block storage in private mode. */ }
-      products = readArray(STORAGE.products);
-      shipments = readArray(STORAGE.shipments);
-      render();
-      showToast('Не удалось сохранить данные. Возможно, не хватает места для фотографий.');
       return false;
     }
+  }
+
+  function pendingStorageKey(userId) {
+    return `vayren-stock-pending-v1-${userId}`;
+  }
+
+  function readPendingSnapshot(userId) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(pendingStorageKey(userId)) || 'null');
+      return Array.isArray(parsed?.products) && Array.isArray(parsed?.shipments) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writePendingSnapshot(snapshot, userId) {
+    try {
+      localStorage.setItem(pendingStorageKey(userId), JSON.stringify(snapshot));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function persistData() {
+    const snapshot = makeSnapshot();
     render();
+    if (!cacheSnapshot(snapshot, currentUser?.id)) showToast('Изменения видны на экране, но локальная копия не обновилась.');
+    if (currentUser && supabaseClient) {
+      setSyncStatus('syncing', 'Синхронизация…');
+      void queueCloudSync(snapshot, currentUser.id);
+    }
     return true;
+  }
+
+  function sameRecord(first, second) {
+    return JSON.stringify(first) === JSON.stringify(second);
+  }
+
+  function sameSnapshot(first, second) {
+    const byId = records => [...records].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    return sameRecord(byId(first.products), byId(second.products)) && sameRecord(byId(first.shipments), byId(second.shipments));
+  }
+
+  function productToCloudRow(product, userId) {
+    return {
+      id: product.id,
+      user_id: userId,
+      name: product.title,
+      sku: product.sku,
+      qty: Number(product.quantity) || 0,
+      buy_price: Number(product.purchasePrice) || 0,
+      sell_price: Number(product.sellingPrice) || 0,
+      avito_url: product.listingUrl || '',
+      image: product.photo || '',
+      created_at: new Date(Number(product.createdAt) || Date.now()).toISOString()
+    };
+  }
+
+  function productFromCloudRow(row) {
+    return {
+      id: row.id,
+      title: row.name,
+      sku: row.sku,
+      quantity: Number(row.qty) || 0,
+      purchasePrice: Number(row.buy_price) || 0,
+      sellingPrice: Number(row.sell_price) || 0,
+      listingUrl: row.avito_url || '',
+      photo: row.image || '',
+      createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now()
+    };
+  }
+
+  function shipmentToCloudRow(shipment, userId) {
+    return {
+      id: shipment.id,
+      user_id: userId,
+      product_id: shipment.productId || null,
+      product_name: shipment.productTitle,
+      service: shipment.service,
+      track: shipment.trackingNumber || '',
+      deadline: shipment.deadline || null,
+      buyer: shipment.buyerName || '',
+      note: shipment.note || '',
+      sku: shipment.sku || '',
+      sell_price: Number(shipment.sellingPrice) || 0,
+      buy_price: Number(shipment.purchasePrice) || 0,
+      status: shipment.status,
+      created_at: new Date(Number(shipment.createdAt) || Date.now()).toISOString(),
+      shipped_at: shipment.shippedAt ? new Date(Number(shipment.shippedAt)).toISOString() : null,
+      delivered_at: shipment.deliveredAt ? new Date(Number(shipment.deliveredAt)).toISOString() : null,
+      returned_at: shipment.returnedAt ? new Date(Number(shipment.returnedAt)).toISOString() : null
+    };
+  }
+
+  function shipmentFromCloudRow(row, productById) {
+    const product = productById.get(row.product_id);
+    return {
+      id: row.id,
+      productId: row.product_id || '',
+      productTitle: row.product_name,
+      sku: row.sku || product?.sku || '',
+      purchasePrice: Number(row.buy_price ?? product?.purchasePrice) || 0,
+      sellingPrice: Number(row.sell_price) || 0,
+      service: row.service,
+      trackingNumber: row.track || '',
+      buyerName: row.buyer || '',
+      note: row.note || '',
+      deadline: row.deadline || '',
+      status: row.status,
+      createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+      shippedAt: row.shipped_at ? new Date(row.shipped_at).getTime() : null,
+      deliveredAt: row.delivered_at ? new Date(row.delivered_at).getTime() : null,
+      returnedAt: row.returned_at ? new Date(row.returned_at).getTime() : null
+    };
+  }
+
+  async function syncTableDiff(table, before, after, serializer, userId) {
+    const beforeById = new Map(before.map(item => [item.id, item]));
+    const afterById = new Map(after.map(item => [item.id, item]));
+    const changed = after.filter(item => !beforeById.has(item.id) || !sameRecord(beforeById.get(item.id), item));
+    const removed = before.filter(item => !afterById.has(item.id)).map(item => item.id);
+
+    if (changed.length) {
+      const { error } = await supabaseClient.from(table).upsert(changed.map(item => serializer(item, userId)), { onConflict: 'id' });
+      if (error) throw error;
+    }
+    if (removed.length) {
+      const { error } = await supabaseClient.from(table).delete().eq('user_id', userId).in('id', removed);
+      if (error) throw error;
+    }
+  }
+
+  function queueCloudSync(snapshot, userId) {
+    const queuedSnapshot = makeSnapshot(snapshot.products, snapshot.shipments);
+    if (currentUser?.id === userId) {
+      pendingCloudSyncs += 1;
+      hasUnsyncedChanges = true;
+      if (!writePendingSnapshot(queuedSnapshot, userId)) showToast('Не удалось создать локальную копию ожидающей синхронизации.');
+      setSyncStatus('syncing', 'Синхронизация…');
+    }
+    const result = cloudWriteQueue.then(async () => {
+      if (!supabaseClient || !currentUser || currentUser.id !== userId) return false;
+      await syncTableDiff('products', lastCloudSnapshot.products, queuedSnapshot.products, productToCloudRow, userId);
+      if (!currentUser || currentUser.id !== userId) return false;
+      await syncTableDiff('shipments', lastCloudSnapshot.shipments, queuedSnapshot.shipments, shipmentToCloudRow, userId);
+      lastCloudSnapshot = makeSnapshot(queuedSnapshot.products, queuedSnapshot.shipments);
+      if (currentUser?.id === userId) {
+        pendingCloudSyncs = Math.max(0, pendingCloudSyncs - 1);
+        if (!pendingCloudSyncs) {
+          hasUnsyncedChanges = !sameSnapshot(makeSnapshot(), lastCloudSnapshot);
+          if (!hasUnsyncedChanges) {
+            try { localStorage.removeItem(pendingStorageKey(userId)); } catch { /* Cloud remains the source of truth. */ }
+          }
+        }
+        setSyncStatus(pendingCloudSyncs ? 'syncing' : 'connected', pendingCloudSyncs ? 'Синхронизация…' : 'Облако подключено');
+      }
+      return true;
+    }).catch(error => {
+      console.error('Vayren cloud sync failed:', error);
+      if (currentUser?.id === userId) {
+        pendingCloudSyncs = Math.max(0, pendingCloudSyncs - 1);
+        hasUnsyncedChanges = true;
+        setSyncStatus(pendingCloudSyncs ? 'syncing' : 'error', pendingCloudSyncs ? 'Синхронизация…' : 'Нет синхронизации');
+        showToast('Не удалось сохранить изменения в облаке. Они пока остались в этом браузере.');
+      }
+      return false;
+    });
+    cloudWriteQueue = result.then(() => undefined);
+    return result;
   }
 
   function uid() {
@@ -104,6 +283,280 @@
     document.querySelector('meta[name="theme-color"]').content = selected === 'dark' ? '#101012' : '#f1f1f3';
     if (save) {
       try { localStorage.setItem(STORAGE.theme, selected); } catch { /* Theme still works for this page view. */ }
+    }
+  }
+
+  function setSyncStatus(state, label) {
+    const status = $('sync-status');
+    if (!status) return;
+    status.hidden = !currentUser;
+    status.dataset.state = state;
+    $('sync-label').textContent = label;
+  }
+
+  function setAuthError(message = '') {
+    const error = $('auth-error');
+    error.textContent = message;
+    error.hidden = !message;
+  }
+
+  function authErrorMessage(error) {
+    const message = String(error?.message || '').toLocaleLowerCase('ru-RU');
+    if (message.includes('invalid login credentials')) return 'Неверная почта или пароль.';
+    if (message.includes('email not confirmed')) return 'Подтверди почту по ссылке из письма.';
+    if (message.includes('already registered')) return 'Этот email уже зарегистрирован. Попробуй войти.';
+    if (message.includes('invalid email') || message.includes('email address is invalid')) return 'Проверь формат email.';
+    if (message.includes('password should be at least')) return 'Пароль должен содержать не менее 6 символов.';
+    if (message.includes('weak password')) return 'Выбери более надёжный пароль.';
+    if (message.includes('email rate limit') || message.includes('too many requests')) return 'Слишком много попыток. Подожди немного и попробуй ещё раз.';
+    if (message.includes('failed to fetch') || message.includes('network')) return 'Нет соединения с облаком. Проверь интернет и попробуй ещё раз.';
+    return 'Не удалось подключиться к Supabase. Проверь настройки проекта и SQL-схему.';
+  }
+
+  function setAuthBusy(isBusy) {
+    $('login-button').disabled = isBusy;
+    $('register-button').disabled = isBusy;
+    $('auth-email').disabled = isBusy;
+    $('auth-password').disabled = isBusy;
+  }
+
+  function resetForSignedOut() {
+    currentUser = null;
+    loadedUserId = '';
+    loadingUserId = '';
+    pendingCloudSyncs = 0;
+    hasUnsyncedChanges = false;
+    products = [];
+    shipments = [];
+    lastCloudSnapshot = { products: [], shipments: [] };
+    migrationCandidate = null;
+    $('auth-overlay').hidden = false;
+    $('migration-modal').hidden = true;
+    $('sync-status').hidden = true;
+    $('logout-button').hidden = true;
+    $('auth-form').reset();
+    setAuthError('');
+    render();
+  }
+
+  function showMigrationPrompt(userId, localSnapshot, mode = 'legacy') {
+    const key = `vayren-migration-dismissed-v1-${userId}`;
+    if (mode !== 'pending') {
+      try { if (localStorage.getItem(key) === 'true') return; } catch { /* Prompt can still be shown when storage is blocked. */ }
+    }
+    migrationCandidate = { userId, snapshot: makeSnapshot(localSnapshot.products, localSnapshot.shipments), mode };
+    const productCount = localSnapshot.products.length;
+    const shipmentCount = localSnapshot.shipments.length;
+    if (mode === 'pending') {
+      $('migration-title').textContent = 'Есть несинхронизированные изменения';
+      $('migration-copy').textContent = `В браузере сохранена копия: ${productCount} ${countWord(productCount, 'товар', 'товара', 'товаров')} и ${shipmentCount} ${countWord(shipmentCount, 'отправка', 'отправки', 'отправок')}. Восстановление заменит текущие товары и отправки в облачном аккаунте.`;
+      $('migrate-data-button').textContent = 'Восстановить копию';
+      $('skip-migration-button').textContent = 'Оставить облако';
+    } else {
+      $('migration-title').textContent = 'Нашли локальные записи';
+      $('migration-copy').textContent = `В облаке пока пусто. В этом браузере найдено: ${productCount} ${countWord(productCount, 'товар', 'товара', 'товаров')} и ${shipmentCount} ${countWord(shipmentCount, 'отправка', 'отправки', 'отправок')}. Перенести эти записи в твой аккаунт?`;
+      $('migrate-data-button').textContent = 'Перенести в облако';
+      $('skip-migration-button').textContent = 'Пока нет';
+    }
+    $('migration-modal').hidden = false;
+  }
+
+  async function activateSession(session) {
+    if (!session?.user) {
+      resetForSignedOut();
+      return;
+    }
+    const userId = session.user.id;
+    if (currentUser?.id !== userId) {
+      pendingCloudSyncs = 0;
+      hasUnsyncedChanges = false;
+    }
+    currentUser = session.user;
+    $('logout-button').hidden = false;
+    $('sync-status').hidden = false;
+    if (loadedUserId === userId) {
+      $('auth-overlay').hidden = true;
+      setSyncStatus('connected', 'Облако подключено');
+      return;
+    }
+    if (loadingUserId === userId) return;
+
+    loadingUserId = userId;
+    setSyncStatus('syncing', 'Загрузка облака…');
+    setAuthError('');
+    const localSnapshot = { products: readArray(STORAGE.products), shipments: readArray(STORAGE.shipments) };
+    const pendingSnapshot = readPendingSnapshot(userId);
+    try {
+      const [productResult, shipmentResult] = await Promise.all([
+        supabaseClient.from('products').select('*').eq('user_id', userId),
+        supabaseClient.from('shipments').select('*').eq('user_id', userId)
+      ]);
+      if (productResult.error) throw productResult.error;
+      if (shipmentResult.error) throw shipmentResult.error;
+      if (!currentUser || currentUser.id !== userId) return;
+
+      products = (productResult.data || []).map(productFromCloudRow);
+      const productById = new Map(products.map(product => [product.id, product]));
+      shipments = (shipmentResult.data || []).map(row => shipmentFromCloudRow(row, productById));
+      lastCloudSnapshot = makeSnapshot();
+      hasUnsyncedChanges = false;
+      loadedUserId = userId;
+      render();
+      $('auth-overlay').hidden = true;
+      setSyncStatus('connected', 'Облако подключено');
+
+      if (pendingSnapshot && !sameSnapshot(pendingSnapshot, lastCloudSnapshot)) {
+        showMigrationPrompt(userId, pendingSnapshot, 'pending');
+      } else if (!products.length && !shipments.length && (localSnapshot.products.length || localSnapshot.shipments.length)) {
+        showMigrationPrompt(userId, localSnapshot);
+      } else {
+        cacheSnapshot(lastCloudSnapshot, userId);
+      }
+    } catch (error) {
+      if (currentUser?.id === userId) {
+        setSyncStatus('error', 'Нет соединения');
+        setAuthError(authErrorMessage(error));
+      }
+    } finally {
+      if (loadingUserId === userId) loadingUserId = '';
+    }
+  }
+
+  async function initializeAuth() {
+    if (!supabaseClient) {
+      setAuthError('Не загрузился клиент Supabase. Обнови страницу и проверь подключение к интернету.');
+      return;
+    }
+    supabaseClient.auth.onAuthStateChange((event, session) => {
+      window.setTimeout(() => {
+        if (session?.user) void activateSession(session);
+        else if (event === 'SIGNED_OUT' || event === 'INITIAL_SESSION') resetForSignedOut();
+      }, 0);
+    });
+    try {
+      const { data, error } = await supabaseClient.auth.getSession();
+      if (error) {
+        setAuthError(authErrorMessage(error));
+        return;
+      }
+      await activateSession(data.session);
+    } catch (error) {
+      setAuthError(authErrorMessage(error));
+    }
+  }
+
+  async function signIn(event) {
+    event.preventDefault();
+    if (!supabaseClient) return setAuthError('Не загрузился клиент Supabase. Обнови страницу.');
+    if ($('auth-password').value.length < 6) return setAuthError('Пароль должен содержать не менее 6 символов.');
+    setAuthError('');
+    setAuthBusy(true);
+    try {
+      const { error } = await supabaseClient.auth.signInWithPassword({
+        email: $('auth-email').value.trim(),
+        password: $('auth-password').value
+      });
+      if (error) setAuthError(authErrorMessage(error));
+    } catch (error) {
+      setAuthError(authErrorMessage(error));
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function registerAccount() {
+    if (!supabaseClient) return setAuthError('Не загрузился клиент Supabase. Обнови страницу.');
+    const email = $('auth-email').value.trim();
+    const password = $('auth-password').value;
+    if (!$('auth-email').checkValidity()) return setAuthError('Введи корректный email.');
+    if (password.length < 6) return setAuthError('Пароль должен содержать не менее 6 символов.');
+    setAuthError('');
+    setAuthBusy(true);
+    try {
+      const { data, error } = await supabaseClient.auth.signUp({
+        email,
+        password,
+        options: { emailRedirectTo: window.location.href.split('#')[0] }
+      });
+      if (error) setAuthError(authErrorMessage(error));
+      else if (!data.session) setAuthError('Аккаунт создан. Подтверди почту по ссылке из письма, затем войди.');
+    } catch (error) {
+      setAuthError(authErrorMessage(error));
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function signOut() {
+    if (!supabaseClient) return;
+    $('logout-button').disabled = true;
+    try {
+      if (pendingCloudSyncs) await cloudWriteQueue;
+      if (hasUnsyncedChanges) {
+        showToast('Есть изменения, которые ещё не попали в облако. Проверь интернет и повтори выход.');
+        return;
+      }
+      const { error } = await supabaseClient.auth.signOut();
+      if (error) showToast('Не удалось выйти из аккаунта. Попробуй ещё раз.');
+    } catch {
+      showToast('Не удалось выйти из аккаунта. Проверь соединение и попробуй ещё раз.');
+    } finally {
+      $('logout-button').disabled = false;
+    }
+  }
+
+  function skipMigration() {
+    if (currentUser && migrationCandidate?.mode !== 'pending') {
+      try { localStorage.setItem(`vayren-migration-dismissed-v1-${currentUser.id}`, 'true'); } catch { /* The prompt may return next time if storage is blocked. */ }
+    }
+    migrationCandidate = null;
+    $('migration-modal').hidden = true;
+    $('migration-title').textContent = 'Нашли локальные записи';
+    $('skip-migration-button').textContent = 'Пока нет';
+    $('migrate-data-button').textContent = 'Перенести в облако';
+  }
+
+  async function compressPhotoValue(photo) {
+    if (!photo?.startsWith('data:image/')) return photo || '';
+    const response = await fetch(photo);
+    const blob = await response.blob();
+    return compressImage(blob);
+  }
+
+  async function migrateLocalData() {
+    if (!migrationCandidate || currentUser?.id !== migrationCandidate.userId) return;
+    const button = $('migrate-data-button');
+    button.disabled = true;
+    button.textContent = 'Переносим…';
+    try {
+      const userId = currentUser.id;
+      const migrated = migrationCandidate.snapshot;
+      const nextProducts = await Promise.all(migrated.products.map(async product => ({
+        ...product,
+        photo: await compressPhotoValue(product.photo)
+      })));
+      if (currentUser?.id !== userId) return;
+      products = nextProducts;
+      shipments = migrated.shipments;
+      const snapshot = makeSnapshot();
+      render();
+      cacheSnapshot(snapshot, userId);
+      setSyncStatus('syncing', 'Перенос данных…');
+      const saved = await queueCloudSync(snapshot, userId);
+      $('migration-modal').hidden = true;
+      migrationCandidate = null;
+      if (saved) {
+        try {
+          localStorage.removeItem(STORAGE.products);
+          localStorage.removeItem(STORAGE.shipments);
+        } catch { /* The account-scoped cloud cache remains available. */ }
+      }
+      showToast(saved ? 'Локальные данные перенесены в облако.' : 'Данные остались в браузере: облако пока недоступно.');
+    } catch (error) {
+      showToast('Не удалось подготовить данные к переносу. Проверь фото и попробуй ещё раз.');
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Перенести в облако';
     }
   }
 
@@ -541,7 +994,7 @@
   async function compressImage(file) {
     if (!file || !file.type.startsWith('image/')) return '';
     const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, 450 / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, 400 / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
@@ -937,6 +1390,10 @@
         showToast('Импорт отменён. Текущие записи не изменились.');
         return;
       }
+      checked.products = await Promise.all(checked.products.map(async product => ({
+        ...product,
+        photo: await compressPhotoValue(product.photo)
+      })));
       products = checked.products;
       shipments = checked.shipments;
       if (persistData()) showToast('Данные восстановлены из файла.');
@@ -1006,6 +1463,16 @@
   $('import-data-button').addEventListener('click', () => $('import-data-file').click());
   $('import-data-file').addEventListener('change', importData);
   $('load-demo-data').addEventListener('click', loadDemoData);
+  $('auth-form').addEventListener('submit', signIn);
+  $('register-button').addEventListener('click', registerAccount);
+  $('logout-button').addEventListener('click', signOut);
+  $('skip-migration-button').addEventListener('click', skipMigration);
+  $('migrate-data-button').addEventListener('click', migrateLocalData);
+  window.addEventListener('online', () => {
+    if (!currentUser) return;
+    setSyncStatus('syncing', 'Повторная синхронизация…');
+    void queueCloudSync(makeSnapshot(), currentUser.id);
+  });
 
   $('product-photo-file').addEventListener('change', async () => {
     try {
@@ -1026,11 +1493,11 @@
   });
 
   document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => closeModal(button.dataset.close)));
-  document.querySelectorAll('.modal-backdrop').forEach(backdrop => backdrop.addEventListener('click', event => {
+  document.querySelectorAll('.modal-backdrop:not(.migration-backdrop)').forEach(backdrop => backdrop.addEventListener('click', event => {
     if (event.target === backdrop) closeModal(backdrop.id);
   }));
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') document.querySelectorAll('.modal-backdrop:not([hidden])').forEach(modal => closeModal(modal.id));
+    if (event.key === 'Escape') document.querySelectorAll('.modal-backdrop:not([hidden]):not(.migration-backdrop)').forEach(modal => closeModal(modal.id));
   });
 
   // Product and shipment dialog setup.
@@ -1040,4 +1507,5 @@
   try { savedTheme = localStorage.getItem(STORAGE.theme) || 'dark'; } catch { /* Default to dark when storage is unavailable. */ }
   setTheme(savedTheme, false);
   render();
+  void initializeAuth();
 })();

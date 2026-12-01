@@ -7,6 +7,7 @@
   <meta name="description" content="Локальный учёт товаров и отправок для продавцов на Авито.">
   <title>Склад и отправки — Vayren</title>
   <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -19,9 +20,13 @@
       <button class="nav-link" type="button" data-view="inventory">Склад</button>
       <button class="nav-link" type="button" data-view="shipments">Отправки</button>
     </nav>
-    <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Переключить тему">
-      <span id="theme-icon" aria-hidden="true">☾</span><span id="theme-label">Тёмная тема</span>
-    </button>
+    <div class="topbar-actions">
+      <span class="sync-status" id="sync-status" data-state="waiting" hidden><span class="sync-dot" aria-hidden="true"></span><span id="sync-label">Подключение…</span></span>
+      <button class="button button-secondary logout-button" id="logout-button" type="button" hidden>Выйти</button>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Переключить тему">
+        <span id="theme-icon" aria-hidden="true">☾</span><span id="theme-label">Тёмная тема</span>
+      </button>
+    </div>
   </header>
 
   <main class="page-shell">
@@ -101,5 +106,37 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="auth-backdrop" id="auth-overlay">
+    <section class="auth-panel glass" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <span class="auth-mark" aria-hidden="true">V</span>
+      <p class="eyebrow">VAYREN / ОБЛАЧНЫЙ СКЛАД</p>
+      <h1 id="auth-title">Войди в аккаунт</h1>
+      <p class="auth-subtitle">Товары и отправки будут сохраняться в облачном аккаунте.</p>
+      <form id="auth-form">
+        <label for="auth-email">Email</label>
+        <input id="auth-email" type="email" autocomplete="email" placeholder="name@example.com" required>
+        <label for="auth-password">Пароль</label>
+        <input id="auth-password" type="password" autocomplete="current-password" placeholder="Не менее 6 символов" required>
+        <p class="auth-error" id="auth-error" role="alert" hidden></p>
+        <div class="auth-actions">
+          <button class="button button-primary" id="login-button" type="submit">Войти</button>
+          <button class="button button-secondary" id="register-button" type="button">Зарегистрироваться</button>
+        </div>
+      </form>
+      <p class="auth-footnote">Для доступа к облачным данным потребуется подтверждённый аккаунт.</p>
+    </section>
+  </div>
+
+  <div class="modal-backdrop migration-backdrop" id="migration-modal" hidden>
+    <section class="modal glass migration-panel" role="dialog" aria-modal="true" aria-labelledby="migration-title">
+      <div class="modal-heading"><div><p class="eyebrow">ПЕРЕНОС ДАННЫХ</p><h2 id="migration-title">Нашли локальные записи</h2></div></div>
+      <p class="migration-copy" id="migration-copy">В облаке пока пусто, а в этом браузере есть сохранённые товары и отправки. Перенести их в аккаунт?</p>
+      <div class="modal-actions">
+        <button class="button button-secondary" id="skip-migration-button" type="button">Пока нет</button>
+        <button class="button button-primary" id="migrate-data-button" type="button">Перенести в облако</button>
+      </div>
+    </section>
+  </div>
 </body>
 </html>
