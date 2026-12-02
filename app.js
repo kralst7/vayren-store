@@ -272,7 +272,36 @@
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    updateSegmentIndicator(document.querySelector('.nav-link.is-active'));
+    replayCardStagger(view);
+    const root = document.documentElement;
+    const scrollBehavior = root.style.scrollBehavior;
+    root.style.scrollBehavior = 'auto';
+    window.scrollTo(0, 0);
+    root.style.scrollBehavior = scrollBehavior;
+  }
+
+  function updateSegmentIndicator(activeButton) {
+    const nav = document.querySelector('.main-nav');
+    const indicator = $('nav-indicator');
+    if (!nav || !indicator || !activeButton) return;
+    const navRect = nav.getBoundingClientRect();
+    const buttonRect = activeButton.getBoundingClientRect();
+    indicator.style.width = `${buttonRect.width}px`;
+    indicator.style.transform = `translateX(${buttonRect.left - navRect.left - nav.clientLeft}px)`;
+  }
+
+  function replayCardStagger(view) {
+    const list = view === 'inventory' ? $('product-list') : view === 'shipments' ? $('shipment-list') : null;
+    if (!list) return;
+    const selector = view === 'inventory' ? '.product-card' : '.shipment-card';
+    const cards = [...list.querySelectorAll(selector)];
+    cards.forEach((card, index) => {
+      card.style.setProperty('--stagger-delay', `${Math.min(index * 24, 200)}ms`);
+      card.classList.remove('stagger-in');
+    });
+    void list.offsetHeight;
+    cards.forEach(card => card.classList.add('stagger-in'));
   }
 
   function setTheme(theme, save = true) {
@@ -305,13 +334,17 @@
   }
 
   function openAuthModal() {
-    $('auth-overlay').hidden = false;
+    const overlay = $('auth-overlay');
+    overlay.hidden = false;
+    overlay.classList.add('is-open');
     setAuthError(supabaseClient ? '' : 'Облачный вход недоступен: не загрузился клиент Supabase. Локальный режим продолжает работать.');
     if (supabaseClient) window.setTimeout(() => $('auth-email').focus(), 0);
   }
 
   function closeAuthModal() {
-    $('auth-overlay').hidden = true;
+    const overlay = $('auth-overlay');
+    overlay.classList.remove('is-open');
+    overlay.hidden = true;
     setAuthError('');
   }
 
@@ -346,7 +379,10 @@
     lastCloudSnapshot = { products: [], shipments: [] };
     migrationCandidate = null;
     $('auth-overlay').hidden = true;
+    $('auth-overlay').classList.remove('is-open');
     $('migration-modal').hidden = true;
+    $('migration-modal').classList.remove('is-open');
+    document.body.style.overflow = '';
     $('auth-form').reset();
     setAuthError('');
     setSyncStatus('local', 'Локальный режим');
@@ -372,7 +408,7 @@
       $('migrate-data-button').textContent = 'Перенести в облако';
       $('skip-migration-button').textContent = 'Пока нет';
     }
-    $('migration-modal').hidden = false;
+    showModal('migration-modal');
   }
 
   async function activateSession(session) {
@@ -387,6 +423,7 @@
     }
     currentUser = session.user;
     $('auth-overlay').hidden = true;
+    $('auth-overlay').classList.remove('is-open');
     setAuthError('');
     setSyncStatus('syncing', 'Загрузка облака…');
     if (loadedUserId === userId) {
@@ -417,6 +454,7 @@
       loadedUserId = userId;
       render();
       $('auth-overlay').hidden = true;
+      $('auth-overlay').classList.remove('is-open');
       setSyncStatus('connected', 'Облако подключено');
 
       if (pendingSnapshot && !sameSnapshot(pendingSnapshot, lastCloudSnapshot)) {
@@ -534,7 +572,7 @@
       try { localStorage.setItem(`vayren-migration-dismissed-v1-${currentUser.id}`, 'true'); } catch { /* The prompt may return next time if storage is blocked. */ }
     }
     migrationCandidate = null;
-    $('migration-modal').hidden = true;
+    closeModal('migration-modal');
     $('migration-title').textContent = 'Нашли локальные записи';
     $('skip-migration-button').textContent = 'Пока нет';
     $('migrate-data-button').textContent = 'Перенести в облако';
@@ -567,7 +605,7 @@
       cacheSnapshot(snapshot, userId);
       setSyncStatus('syncing', 'Перенос данных…');
       const saved = await queueCloudSync(snapshot, userId);
-      $('migration-modal').hidden = true;
+      closeModal('migration-modal');
       migrationCandidate = null;
       showToast(saved ? 'Локальные данные перенесены в облако.' : 'Данные остались в браузере: облако пока недоступно.');
     } catch (error) {
@@ -708,6 +746,7 @@
       return;
     }
     filtered.forEach(product => list.append(makeProductCard(product)));
+    if (!$('inventory-view').hidden) replayCardStagger('inventory');
   }
 
   function addEmptyState(target, message) {
@@ -815,6 +854,7 @@
       return;
     }
     filtered.forEach(shipment => list.append(makeShipmentCard(shipment)));
+    if (!$('shipments-view').hidden) replayCardStagger('shipments');
   }
 
   function makeShipmentCard(shipment) {
@@ -989,12 +1029,26 @@
   }
 
   function showModal(id) {
-    $(id).hidden = false;
+    const modal = $(id);
+    clearTimeout(modal.hideTimer);
+    modal.classList.remove('is-closing');
+    modal.hidden = false;
+    void modal.offsetHeight;
+    modal.classList.add('is-open');
     document.body.style.overflow = 'hidden';
   }
 
   function closeModal(id) {
-    $(id).hidden = true;
+    const modal = $(id);
+    modal.classList.remove('is-open');
+    modal.classList.add('is-closing');
+    clearTimeout(modal.hideTimer);
+    modal.hideTimer = window.setTimeout(() => {
+      if (!modal.classList.contains('is-open')) {
+        modal.classList.remove('is-closing');
+        modal.hidden = true;
+      }
+    }, 300);
     document.body.style.overflow = '';
   }
 
@@ -1534,6 +1588,9 @@
   let savedTheme = 'dark';
   try { savedTheme = localStorage.getItem(STORAGE.theme) || 'dark'; } catch { /* Default to dark when storage is unavailable. */ }
   setTheme(savedTheme, false);
+  document.querySelector('.nav-link.is-active')?.setAttribute('aria-current', 'page');
+  updateSegmentIndicator(document.querySelector('.nav-link.is-active'));
+  window.addEventListener('resize', () => updateSegmentIndicator(document.querySelector('.nav-link.is-active')));
   render();
   void initializeAuth();
   void registerServiceWorker();
